@@ -1,0 +1,55 @@
+name: Verify Theorem 1.2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      LEAN_NUM_THREADS: '3'
+      LAKE_ARTIFACT_CACHE: 'false'
+    steps:
+      - name: Check out selected revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify distribution and toolchain pin
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.36.0'
+          test ! -e .lake/build
+      - name: Install locked Lean toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y elan
+          elan toolchain install "$(cat lean-toolchain)"
+          lean --version
+          lake --version
+      - name: Fetch mathlib cache when available
+        run: |
+          set -euo pipefail
+          if ! lake exe cache get; then
+            echo 'Dependency cache unavailable. Lake will build missing dependencies.'
+          fi
+          git diff --exit-code -- lake-manifest.json lean-toolchain lakefile.toml
+      - name: Build project from source
+        run: |
+          set -euo pipefail
+          test ! -e .lake/build/lib/lean/SheTheorem
+          test ! -e .lake/build/lib/lean/SheTheorem.olean
+          lake build
+      - name: Check the independent statement and transitive axiom allowlist
+        run: |
+          set -euo pipefail
+          lake env lean Tests/Theorem12.lean | tee "$RUNNER_TEMP/theorem12.log"
+          grep -Fq "Audited 41 declarations, 3 distinct axioms:" "$RUNNER_TEMP/theorem12.log"
+          sha256sum --check --strict SHA256SUMS
+          git diff --exit-code -- lake-manifest.json lean-toolchain lakefile.toml
